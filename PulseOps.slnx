@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="PulseOps.Api/PulseOps.Api.csproj" />
+  <Project Path="PulseOps.Application/PulseOps.Application.csproj" />
+  <Project Path="PulseOps.Domain/PulseOps.Domain.csproj" />
+  <Project Path="PulseOps.Infrastructure/PulseOps.Infrastructure.csproj" />
+</Solution>
