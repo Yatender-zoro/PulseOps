@@ -1,6 +1,8 @@
 using PulseOps.Application.Interfaces;
 using PulseOps.Application.Services;
 using PulseOps.Infrastructure.Repositories;
+using Microsoft.EntityFrameworkCore;
+using PulseOps.Infrastructure.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,9 +13,14 @@ builder.Services.AddControllers();
 // builder.Services.AddOpenApi();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-builder.Services.AddSingleton<IProjectRepository,InMemoryProjectRepository>();
+builder.Services.AddScoped<IProjectRepository,PostgresProjectRepository>();
 
 builder.Services.AddScoped<ProjectService>();
+
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseNpgsql(
+        builder.Configuration.GetConnectionString("DefaultConnection")
+    ));
 
 var app = builder.Build();
 
