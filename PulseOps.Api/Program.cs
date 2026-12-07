@@ -14,8 +14,10 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddScoped<IProjectRepository,PostgresProjectRepository>();
+builder.Services.AddScoped<IEventRepository,PostgresEventRepository>();
 
 builder.Services.AddScoped<ProjectService>();
+builder.Services.AddScoped<EventService>();
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(
