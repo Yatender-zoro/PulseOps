@@ -1,6 +1,7 @@
 using PulseOps.Application.DTOs;
 using PulseOps.Application.Interfaces;
 using PulseOps.Domain.Entities;
+using PulseOps.Application.Security;
 
 namespace PulseOps.Application.Services;
 
@@ -13,17 +14,26 @@ public class ProjectService
         _repository = repository;
     }
 
-    public async Task<ProjectResponse> CreateAsync(
+    public async Task<CreateProjectResponse> CreateAsync(
         CreateProjectRequest request)
     {
+        var apiKey = ApiKeyGenerator.Generate();
+        var apiKeyHash = ApiKeyGenerator.Hash(apiKey);
         var project = Project.Create(
             request.Name,
-            request.Description
+            request.Description,
+            apiKeyHash
         );
 
         await _repository.AddAsync(project);
 
-        return MapToResponse(project);
+        return new CreateProjectResponse(
+            project.Id,
+            project.Name,
+            project.Description,
+            project.CreatedAtUtc,
+            apiKey
+        );
     }
 
     public async Task<List<ProjectResponse>> GetAllAsync()

@@ -1,48 +1,70 @@
 # PulseOps
 
-**A Multi-Tenant Event Ingestion and Processing Platform**
+A multi-tenant event ingestion and processing platform built using **ASP.NET Core, Clean Architecture, PostgreSQL, Redis, and Docker**.
 
-PulseOps is a backend platform built using ASP.NET Core and Clean Architecture. It allows applications to register as projects, submit events through REST APIs, and persist those events for future asynchronous processing.
+## Project Overview
 
-The long-term goal is to build a scalable event-processing system with Redis, background workers, retry mechanisms, and distributed processing.
+PulseOps is designed to help applications ingest, store, authenticate, and asynchronously process application events.
 
-## Current Features
-
-- Project registration and management APIs.
-- Clean Architecture with separate Domain, Application, Infrastructure, and API layers.
-- PostgreSQL database integration using Entity Framework Core.
-- Event ingestion API for registered projects.
-- JSON payload validation.
-- Event persistence using PostgreSQL JSONB.
-- Event status tracking (`Pending`, `Processing`, `Processed`, `Failed`).
-- Retrieve events by ID or project ID.
-- Docker-based PostgreSQL setup.
+Applications can register projects, receive unique API keys, and send events securely to PulseOps. Events are validated and persisted in PostgreSQL before being processed through a distributed background processing architecture.
 
 ## Tech Stack
 
-| Technology | Purpose |
-|---|---|
-| C# / .NET 10 | Backend development |
-| ASP.NET Core Web API | REST API endpoints |
-| Clean Architecture | Separation of concerns |
-| Entity Framework Core | ORM and database operations |
-| PostgreSQL | Persistent data storage |
-| Redis | Planned event queue |
-| Docker | Containerization |
-| Swagger | API documentation and testing |
+- **Backend:** C#, ASP.NET Core Web API (.NET 10)
+- **Architecture:** Clean Architecture
+- **Database:** PostgreSQL
+- **ORM:** Entity Framework Core
+- **Authentication:** Custom API Key Authentication, SHA-256
+- **Caching & Messaging:** Redis (planned)
+- **Containerization:** Docker, Docker Compose
+- **API Documentation:** Swagger / OpenAPI
+
+## Current Features
+
+### 1. Project Management
+- Create projects.
+- Retrieve all registered projects.
+- Retrieve individual projects by ID.
+- Unique project identification using GUIDs.
+
+### 2. Event Ingestion
+- Accept events from registered projects.
+- Support flexible JSON event payloads.
+- Validate incoming JSON payloads.
+- Store event payloads using PostgreSQL JSONB.
+- Track event lifecycle using statuses:
+  - Pending
+  - Processing
+  - Processed
+  - Failed
+- Retrieve events by project ID or event ID.
+
+### 3. API Key Authentication
+- Generate cryptographically secure API keys.
+- Return plaintext API keys only once during project creation.
+- Store only SHA-256 API key hashes in PostgreSQL.
+- Enforce unique API key hashes using database indexes.
+- Custom ASP.NET Core middleware for API key validation.
+- Identify projects through authenticated API keys.
+- Reject requests with missing or invalid API keys.
+- Secure event ingestion using the `X-API-Key` HTTP header.
 
 ## Architecture
+
+PulseOps follows Clean Architecture principles.
 
 ```text
 PulseOps
 │
 ├── PulseOps.Api
 │   ├── Controllers
+│   ├── Middleware
 │   └── Program.cs
 │
 ├── PulseOps.Application
 │   ├── DTOs
 │   ├── Interfaces
+│   ├── Security
 │   └── Services
 │
 ├── PulseOps.Domain
@@ -51,72 +73,46 @@ PulseOps
 │
 └── PulseOps.Infrastructure
     ├── Data
-    ├── Repositories
-    └── Migrations
+    │   └── Migrations
+    └── Repositories
 ```
 
 ### Layer Responsibilities
 
-- **API:** Handles HTTP requests, controllers, and dependency injection.
-- **Application:** Contains application services, DTOs, and repository interfaces.
-- **Domain:** Contains core business entities and domain rules.
-- **Infrastructure:** Implements database operations and external integrations.
-
-## Database Design
-
-### Projects
-
-Represents applications registered with PulseOps.
-
-- Id
-- Name
-- Description
-- CreatedAtUtc
-
-### Events
-
-Represents events submitted by registered projects.
-
-- Id
-- ProjectId (Foreign Key)
-- EventType
-- Payload (JSONB)
-- Status
-- ReceivedAtUtc
-- ProcessedAtUtc
-
-Each event belongs to a project, allowing events to be associated with their originating application.
+- **Domain:** Core entities, business rules, and event lifecycle.
+- **Application:** Use cases, DTOs, interfaces, and application services.
+- **Infrastructure:** PostgreSQL, EF Core, and repository implementations.
+- **API:** HTTP endpoints, middleware, dependency injection, and request handling.
 
 ## API Endpoints
 
-### Project APIs
-
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/api/projects` | Create a project |
+| POST | `/api/projects` | Create a project and generate an API key |
 | GET | `/api/projects` | Retrieve all projects |
-| GET | `/api/projects/{id}` | Retrieve a project |
-
-### Event APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/projects/{projectId}/events` | Submit an event |
+| GET | `/api/projects/{id}` | Retrieve project by ID |
+| POST | `/api/events` | Submit an authenticated event |
 | GET | `/api/projects/{projectId}/events` | Retrieve project events |
-| GET | `/api/events/{id}` | Retrieve an event by ID |
+| GET | `/api/events/{id}` | Retrieve event by ID |
 
-### Example Event Request
+### Event Ingestion Example
 
-**POST** `/api/projects/{projectId}/events`
+**Request**
+
+```http
+POST /api/events
+X-API-Key: pulseops_live_your_api_key
+Content-Type: application/json
+```
 
 ```json
 {
   "eventType": "Payment",
-  "payload": "{\"Amount\":\"500\",\"Status\":\"Pending\"}"
+  "payload": "{\"amount\":500,\"status\":\"Pending\"}"
 }
 ```
 
-A successful request returns `201 Created` and the stored event information.
+The API key identifies the project automatically. Clients do not need to provide a project ID when submitting events.
 
 ## Getting Started
 
@@ -139,13 +135,17 @@ cd PulseOps
 docker compose up -d
 ```
 
-### 3. Configure the database
+### 3. Configure the database connection
 
-Set the `DefaultConnection` connection string in:
+Update `PulseOps.Api/appsettings.json`:
 
-`PulseOps.Api/appsettings.json`
-
-Use your local PostgreSQL credentials.
+```json
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Host=localhost;Port=5432;Database=pulseops;Username=pulseops_user;Password=pulseops_password"
+  }
+}
+```
 
 ### 4. Apply database migrations
 
@@ -153,42 +153,56 @@ Use your local PostgreSQL credentials.
 dotnet ef database update --project PulseOps.Infrastructure --startup-project PulseOps.Api
 ```
 
-### 5. Run the API
+### 5. Run the application
 
 ```bash
 dotnet run --project PulseOps.Api
 ```
 
-Open the Swagger URL printed in the terminal and append `/swagger` if needed.
+Open Swagger to explore and test the API endpoints.
 
 ## Development Roadmap
 
-- [x] Phase 1: Project Management API with in-memory storage
-- [x] Phase 2: PostgreSQL integration using EF Core and Docker
-- [x] Phase 3: Event Ingestion API and persistence
-- [ ] Phase 4: API Key Authentication
-- [ ] Phase 5: Redis Integration and Event Queuing
-- [ ] Phase 6: Background Workers and Asynchronous Processing
-- [ ] Phase 7: Retry Mechanism and Failure Handling
-- [ ] Phase 8: Monitoring and Event Processing Dashboard
-- [ ] Phase 9: Distributed Worker Scaling
+- [x] Phase 1 – Project Management API
+- [x] Phase 2 – PostgreSQL Integration with EF Core
+- [x] Phase 3 – Event Ingestion API
+- [x] Phase 4 – API Key Authentication
+- [ ] Phase 5 – Redis Integration
+- [ ] Phase 6 – Background Event Processing Workers
+- [ ] Phase 7 – Retry Mechanism and Failure Handling
+- [ ] Phase 8 – Monitoring and Logging
+- [ ] Phase 9 – Distributed Worker Scaling
 
 ## Future Vision
 
-PulseOps aims to provide a common event-processing infrastructure for applications such as:
+The goal is to evolve PulseOps into a scalable event-processing platform where multiple applications can securely publish events and distributed background workers can process them asynchronously.
 
-- E-commerce systems
-- Payment applications
-- Inventory management systems
-- Attendance platforms
-- IoT applications
+Planned processing architecture:
 
-The platform will eventually support asynchronous event processing, independent workers, retry handling, and scalable event distribution.
-
-**Note:** API key authentication, Redis-based queuing, background workers, and distributed processing are planned features and are not yet implemented.
+```text
+Client Applications
+        |
+        v
+ASP.NET Core API
+        |
+        v
+API Key Authentication
+        |
+        v
+PostgreSQL (Event Storage)
+        |
+        v
+Redis (Message Queue)
+        |
+        v
+Background Workers
+        |
+        v
+Event Processing & Retry
+```
 
 ## Author
 
 **Yatender Kumar**
 
-GitHub: [Yatender-zoro](https://github.com/Yatender-zoro)
+- GitHub: https://github.com/Yatender-zoro

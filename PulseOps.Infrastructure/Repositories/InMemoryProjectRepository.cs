@@ -26,4 +26,11 @@ public class InMemoryProjectRepository : IProjectRepository
 
         return Task.FromResult(project);
     }
+    public Task<Project?> GetByApiKeyHashAsync(string apiKeyHash)
+    {
+        var project = _projects.Values
+            .FirstOrDefault(p => p.ApiKeyHash == apiKeyHash);
+
+        return Task.FromResult(project);
+    }
 }

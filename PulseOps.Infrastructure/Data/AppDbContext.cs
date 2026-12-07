@@ -33,5 +33,13 @@ public class AppDbContext : DbContext
                 .HasForeignKey(e => e.ProjectId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+        modelBuilder.Entity<Project>(entity =>
+        {
+            entity.Property(p => p.ApiKeyHash)
+                .IsRequired();
+
+            entity.HasIndex(p => p.ApiKeyHash)
+                .IsUnique();
+        });
     }
 }

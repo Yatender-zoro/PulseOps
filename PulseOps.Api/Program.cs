@@ -3,6 +3,7 @@ using PulseOps.Application.Services;
 using PulseOps.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using PulseOps.Infrastructure.Data;
+using PulseOps.Api.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,6 +26,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     ));
 
 var app = builder.Build();
+
+app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

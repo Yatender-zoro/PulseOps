@@ -15,11 +15,10 @@ public class EventsController : ControllerBase
         _eventService = eventService;
     }
 
-    [HttpPost("projects/{projectId:guid}/events")]
-    public async Task<IActionResult> CreateEvent(
-        Guid projectId,
-        CreateEventRequest request)
+    [HttpPost("events")]
+    public async Task<IActionResult> CreateEvent(CreateEventRequest request)
     {
+        var projectId = (Guid)HttpContext.Items["ProjectId"]!;
         try
         {
             var result = await _eventService.CreateAsync(
