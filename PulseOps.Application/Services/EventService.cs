@@ -8,10 +8,12 @@ namespace PulseOps.Application.Services;
 public class EventService
 {
     private readonly IEventRepository _eventRepository;
+    private readonly IEventPublisher _eventPublisher;
 
-    public EventService(IEventRepository eventRepository)
+    public EventService(IEventRepository eventRepository,IEventPublisher eventPublisher)
     {
         _eventRepository = eventRepository;
+        _eventPublisher = eventPublisher;
     }
 
     public async Task<EventResponse> CreateAsync(
@@ -34,6 +36,7 @@ public class EventService
         );
 
         await _eventRepository.AddAsync(eventItem);
+        await _eventPublisher.PublishAsync(eventItem);
 
         return MapToResponse(eventItem);
     }
