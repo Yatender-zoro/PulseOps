@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using PulseOps.Infrastructure.Data;
 using PulseOps.Api.Middleware;
 using PulseOps.Infrastructure.Redis;
+using PulseOps.API.BackgroundServices;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +22,7 @@ builder.Services.AddScoped<IEventRepository,PostgresEventRepository>();
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<IEventPublisher, RedisEventPublisher>();
+builder.Services.AddHostedService<EventConsumerService>();
 
 builder.Services.AddSingleton<RedisConnection>(sp =>
 {

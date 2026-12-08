@@ -48,4 +48,9 @@ public class Event
 
         return new Event(projectId, eventType.Trim(), payload);
     }
+    public void MarkAsProcessed()
+    {
+        Status = EventStatus.Processed;
+        ProcessedAtUtc = DateTime.UtcNow;
+    }
 }

@@ -35,4 +35,16 @@ public class PostgresEventRepository : IEventRepository
             .OrderByDescending(e => e.ReceivedAtUtc)
             .ToListAsync();
     }
+    public async Task MarkAsProcessedAsync(Guid id)
+    {
+        var eventItem = await _context.Events
+            .FirstOrDefaultAsync(e => e.Id == id);
+
+        if (eventItem == null)
+            throw new KeyNotFoundException("Event not found.");
+
+        eventItem.MarkAsProcessed();
+
+        await _context.SaveChangesAsync();
+    }
 }
