@@ -37,4 +37,10 @@ public class PostgresProjectRepository : IProjectRepository
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.ApiKeyHash == apiKeyHash);
     }
+
+    public async Task UpdateApiKeyHashAsync(Project project)
+    {
+        _context.Projects.Update(project);
+        await _context.SaveChangesAsync();
+    }
 }

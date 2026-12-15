@@ -2,22 +2,81 @@
 services:
   postgres:
     image: postgres:17
-    container_name: pulseops-postgres
     environment:
-      POSTGRES_DB: pulseops
-      POSTGRES_USER: pulseops_user
-      POSTGRES_PASSWORD: pulseops_password
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-pulseops}
+      POSTGRES_USER: ${POSTGRES_USER:-pulseops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   redis:
     image: redis:7-alpine
-    container_name: pulseops-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    image: pulseops-api:local
+    build:
+      context: .
+      dockerfile: PulseOps.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulseops};Username=${POSTGRES_USER:-pulseops};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      Redis__ConnectionString: redis:6379
+      Admin__ApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+      Frontend__Origin: ${FRONTEND_ORIGIN:-http://localhost:3000}
     ports:
-      - "6379:6379"
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    image: pulseops-api:local
+    build:
+      context: .
+      dockerfile: PulseOps.Api/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulseops};Username=${POSTGRES_USER:-pulseops};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      Redis__ConnectionString: redis:6379
+      Admin__ApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+      Frontend__Origin: ${FRONTEND_ORIGIN:-http://localhost:3000}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./PulseOps.Web
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

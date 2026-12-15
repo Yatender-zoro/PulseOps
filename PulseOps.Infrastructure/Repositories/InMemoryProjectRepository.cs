@@ -33,4 +33,10 @@ public class InMemoryProjectRepository : IProjectRepository
 
         return Task.FromResult(project);
     }
+
+    public Task UpdateApiKeyHashAsync(Project project)
+    {
+        _projects[project.Id] = project;
+        return Task.CompletedTask;
+    }
 }

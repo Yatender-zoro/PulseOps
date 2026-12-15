@@ -1,260 +1,124 @@
-# PulseOps 🚀
-### Distributed Event Processing & Monitoring Platform
+# PulseOps
 
-PulseOps is a backend-focused event processing platform built using ASP.NET Core, PostgreSQL, Redis, and Docker. It is designed to help applications ingest events securely, process them asynchronously, and handle failures reliably.
+PulseOps is a distributed event ingestion and processing platform built with ASP.NET Core 10, PostgreSQL, Entity Framework Core, Redis Streams, and a React/TypeScript dashboard.
 
-The project focuses on backend engineering concepts such as Clean Architecture, API key authentication, distributed processing, message queues, retry mechanisms, and fault tolerance.
+## Features
 
----
+- Project scoped ingestion keys. Only a SHA-256 hash is stored; full keys are returned once at creation or rotation.
+- PostgreSQL event persistence followed by Redis Stream publishing.
+- Redis Consumer Groups with automatic group initialization, competing worker instances, pending message recovery, three processing attempts, and a DLQ.
+- Idempotent PostgreSQL processing updates. Repeated deliveries preserve the first successful `ProcessedAtUtc` value.
+- Atomic duplicate prevention for DLQ insertion and replay using Redis Lua scripts.
+- Admin key protection for management endpoints, API rate limiting for ingestion, short lived Redis response caching, and health checks.
+- Responsive dashboard for metrics, projects, key rotation, events, and DLQ review/replay.
+- Docker Compose deployment with PostgreSQL and Redis health checks, and GitHub Actions build checks.
 
-## 🛠️ Tech Stack
+## Architecture
 
-| Category | Technologies |
-|---|---|
-| Backend | C#, ASP.NET Core Web API (.NET 10) |
-| Architecture | Clean Architecture |
-| Database | PostgreSQL |
-| ORM | Entity Framework Core |
-| Message Queue | Redis Streams |
-| Caching / Messaging | Redis |
-| Authentication | API Key Authentication |
-| Containerization | Docker, Docker Compose |
-| Version Control | Git & GitHub |
-
----
-
-## ✨ Features Implemented
-
-### 1. Project Management
-- Create and retrieve projects.
-- Project-based API key generation.
-- Secure API key storage using hashing.
-
-### 2. API Key Authentication
-- Custom ASP.NET Core middleware for API key authentication.
-- Validates incoming requests using the `X-API-Key` header.
-- Retrieves the associated project information.
-- Rejects unauthorized requests.
-
-### 3. Event Ingestion
-- Accepts events through REST APIs.
-- Associates events with their respective projects.
-- Persists event information in PostgreSQL.
-- Publishes events to Redis Streams for asynchronous processing.
-
-### 4. Redis Stream Consumer
-- Implemented a background consumer using ASP.NET Core `BackgroundService`.
-- Uses Redis Consumer Groups for message consumption.
-- Processes events asynchronously.
-- Updates event processing status in PostgreSQL.
-
-### 5. Fault Tolerance & Message Recovery
-- Implements pending message recovery using `StreamAutoClaimAsync`.
-- Automatically reclaims messages left pending by inactive consumers.
-- Configurable idle time before message recovery.
-- Supports batch-based message consumption.
-
-### 6. Retry Mechanism
-- Implements retry tracking using Redis Hashes.
-- Maximum of 3 processing attempts per message.
-- Failed messages remain pending until successfully processed or moved to the DLQ.
-- Retry metadata is cleaned up after successful processing.
-
-### 7. Dead Letter Queue (DLQ)
-- Failed messages are moved to a dedicated Redis Stream after exhausting retry attempts.
-- Stores the original stream entry ID, failure reason, and attempt count.
-- Uses Redis Lua scripting to atomically prevent duplicate DLQ entries.
-- Acknowledges the original message after successful DLQ insertion.
-
-### 8. Reliable Message Acknowledgement
-- Separates PostgreSQL processing failures from Redis acknowledgement failures.
-- A failed Redis acknowledgement does not incorrectly consume the processing retry budget.
-- Preserves pending messages when acknowledgement fails.
-- Handles retry metadata cleanup separately.
-
----
-
-## 🏗️ Architecture
-
-PulseOps follows Clean Architecture principles, separating business logic, application services, infrastructure, and API concerns.
-
-```text
-PulseOps/
-│
-├── PulseOps.API/
-│   ├── Controllers/
-│   ├── Middleware/
-│   ├── BackgroundServices/
-│   └── Program.cs
-│
-├── PulseOps.Application/
-│   ├── DTOs/
-│   ├── Interfaces/
-│   └── Services/
-│
-├── PulseOps.Domain/
-│   ├── Entities/
-│   └── Enums/
-│
-└── PulseOps.Infrastructure/
-    ├── Data/
-    ├── Repositories/
-    └── Redis/
+```mermaid
+flowchart LR
+  Client[Client application] -->|X-API-Key| API[ASP.NET Core API]
+  UI[React dashboard] -->|X-Admin-Key| API
+  API --> PG[(PostgreSQL)]
+  API -->|XADD| Stream[(Redis event stream)]
+  Stream --> Group[Consumer group: pulseops-workers]
+  Group --> Worker[BackgroundService workers]
+  Worker -->|conditional idempotent update| PG
+  Worker -->|XACK after database commit| Stream
+  Worker -->|after 3 failures| DLQ[(Dead letter stream)]
+  API --> Cache[(Redis response cache)]
 ```
 
-### Event Processing Flow
+Each API process joins the same Redis consumer group with a unique consumer name. Redis pending entries are claimed after one minute idle. PostgreSQL serializes updates to the same event row, and the conditional update ensures concurrent duplicate deliveries converge on the processed state. Delivery is at least once: a committed database update followed by an uncertain Redis acknowledgement can cause the same stream entry to be delivered again. The current database operation is idempotent for that case.
 
-```text
-Client Application
-       |
-       v
-ASP.NET Core API
-       |
-       v
-API Key Middleware
-       |
-       v
-Event Ingestion
-       |
-       +-------> PostgreSQL
-       |
-       v
-Redis Streams
-       |
-       v
-Consumer Group
-       |
-       v
-Background Event Consumer
-       |
-       v
-PostgreSQL Processing
-       |
-       +-------> Success --> Redis ACK
-       |
-       +-------> Failure
-                    |
-                    v
-                Retry (3 attempts)
-                    |
-                    v
-                   DLQ
+The database and Redis cannot share one atomic transaction. Event ingestion persists to PostgreSQL and then publishes to Redis, so a process failure between those operations can leave a pending database row without a stream entry. An outbox is a future improvement if this ingestion gap must be eliminated.
+
+## Run with Docker Compose
+
+Requirements: Docker Desktop with Compose.
+
+1. Create a local environment file:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Fill in `POSTGRES_PASSWORD` and `ADMIN_API_KEY` in `.env` with long random secrets. Compose refuses to start while either value is empty.
+
+3. Build and start all services:
+
+   ```powershell
+   docker compose up --build -d
+   ```
+
+   To run two extra worker instances in the same Redis consumer group, use `docker compose up --build -d --scale worker=2`. The API process also runs a consumer.
+
+4. Open the dashboard at [http://localhost:3000](http://localhost:3000), enter `ADMIN_API_KEY` in **Settings**, and manage the workspace. Swagger is available at [http://localhost:8080/swagger](http://localhost:8080/swagger).
+
+The API applies EF Core migrations at startup. Compose waits for PostgreSQL and Redis health checks before starting the API. PostgreSQL and Redis remain on the private Compose network; only the API and dashboard ports are published. The database volume persists across restarts. `docker compose down -v` deletes that volume and all stored data; use it only when you intend to reset the database.
+
+### Local development without containers
+
+Run PostgreSQL and Redis locally, set configuration using environment variables or .NET user secrets, then start the API and UI:
+
+```powershell
+$env:ConnectionStrings__DefaultConnection = "Host=localhost;Port=5432;Database=pulseops;Username=pulseops;Password=<your-local-password>"
+$env:Redis__ConnectionString = "localhost:6379"
+$env:Admin__ApiKey = "<your-local-admin-key>"
+$env:Frontend__Origin = "http://localhost:3000"
+dotnet run --project PulseOps.Api
 ```
 
----
+In another terminal:
 
-## 🔄 Redis Reliability Mechanism
-
-PulseOps uses Redis Streams to support reliable asynchronous event processing.
-
-| Mechanism | Implementation |
-|---|---|
-| Message consumption | Redis Consumer Groups |
-| Batch processing | Batch size of 10 |
-| Pending recovery | `StreamAutoClaimAsync` |
-| Recovery idle time | 1 minute |
-| Retry tracking | Redis Hash |
-| Maximum attempts | 3 |
-| Dead Letter Queue | Dedicated Redis Stream |
-| Duplicate DLQ prevention | Redis Lua Script |
-| Message acknowledgement | `XACK` |
-
-### Failure Handling
-
-1. Consumer receives an event.
-2. Event is processed and marked as processed in PostgreSQL.
-3. On failure, the retry counter is incremented.
-4. After 3 failed attempts, the message is moved to the DLQ.
-5. If a consumer crashes, another active consumer can reclaim its pending messages after the configured idle time.
-
----
-
-## 🐳 Running Locally
-
-### Prerequisites
-
-- .NET 10 SDK
-- Docker Desktop
-- Git
-- VS Code (recommended)
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/Yatender-zoro/PulseOps.git
-cd PulseOps
+```powershell
+Set-Location PulseOps.Web
+$env:VITE_API_BASE_URL = "http://localhost:5092"
+npm ci
+npm run dev
 ```
 
-### 2. Start Infrastructure
+Set `VITE_API_BASE_URL` to the API address shown by the ASP.NET launch profile. Do not commit local secrets.
 
-Start the PostgreSQL and Redis containers using Docker Compose.
+## API overview
 
-```bash
-docker compose up -d
-```
+Management routes require `X-Admin-Key`, configured with `Admin__ApiKey`. Event ingestion uses a project key in `X-API-Key`.
 
-### 3. Configure Application
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/projects` | Create a project and receive its ingestion key once |
+| `GET` | `/api/projects` | List project metadata |
+| `GET` | `/api/projects/{id}` | Project details |
+| `POST` | `/api/projects/{id}/api-key/rotate` | Revoke the previous key and return a new one once |
+| `POST` | `/api/events` | Ingest an event using `X-API-Key` |
+| `GET` | `/api/events?projectId=&status=&limit=` | Filter events |
+| `GET` | `/api/events/{id}` | Event details |
+| `GET` | `/api/dashboard/summary` | Event counts, success rate, and recent activity |
+| `GET` | `/api/dead-letter?limit=` | Browse DLQ entries |
+| `POST` | `/api/dead-letter/{stream-entry-id}/replay` | Replay a DLQ entry idempotently |
+| `GET` | `/health` | PostgreSQL and Redis connectivity check |
 
-Configure the PostgreSQL and Redis connection strings in your application configuration.
+Ingestion is limited to 60 requests per minute per project, per API process by default. Configure `RateLimit__EventsPerMinute` to change the limit. Redis response cache TTLs are 5 seconds for event/dashboard views and 30 seconds for projects.
 
-Ensure sensitive credentials are not committed to GitHub.
+## Verification
 
-### 4. Apply Database Migrations
+The source tree does not currently contain an automated test project. Builds performed during this completion work:
 
-Run the Entity Framework Core migrations against your configured PostgreSQL database.
+- `dotnet build PulseOps.slnx --no-restore -c Release` — passed with no warnings.
+- `npm run build` in `PulseOps.Web` — passed.
+- `dotnet list PulseOps.slnx package --vulnerable --include-transitive --no-restore` — no vulnerable packages reported.
+- `docker compose config --quiet` — passed with required environment values supplied.
+- Docker image builds and end-to-end behavior could not be run here because the Docker Desktop daemon was unavailable.
 
-### 5. Build the Project
+## Known limitations
 
-```bash
-dotnet build
-```
+- The rate limiter is process-local. With multiple API replicas, each replica has its own allowance; use a shared gateway or distributed limiter for a strict cluster-wide quota.
+- The consumer provides at-least-once delivery. Conditional PostgreSQL updates protect the current processing operation, but future external side effects must also be idempotent.
+- PostgreSQL persistence followed by Redis publish has a failure window. A transactional outbox would close it.
+- Event rows moved to the Redis DLQ are not currently changed to `Failed` in PostgreSQL; the dashboard includes DLQ entries in its failed count.
+- The repository currently has no automated integration tests for Redis/PostgreSQL failure scenarios.
+- TLS termination should be configured for public deployments; the provided Compose setup is intended for local demonstration and publishes HTTP endpoints.
 
-### 6. Run the API
+## CI
 
-```bash
-dotnet run --project PulseOps.API
-```
-
----
-
-## 🧪 Reliability Testing
-
-The Redis consumer's recovery and failure-handling mechanisms have been manually tested.
-
-Verified scenarios:
-
-- Pending message recovery after consumer inactivity.
-- Automatic retry tracking.
-- Maximum retry attempts.
-- Dead Letter Queue insertion.
-- Duplicate DLQ prevention through Redis Lua scripting.
-- Original message acknowledgement after DLQ insertion.
-- Pending message ownership transfer to the active consumer.
-
----
-
-## 🚧 Upcoming Improvements
-
-- [ ] React + TypeScript frontend dashboard.
-- [ ] Event processing analytics and monitoring.
-- [ ] Redis caching optimization.
-- [ ] Automatic API key injection using frontend interceptors.
-- [ ] Rate limiting and throttling.
-- [ ] Multiple worker instances and distributed processing.
-- [ ] Improved observability with structured logging and metrics.
-- [ ] CI/CD pipeline.
-- [ ] Load testing and performance benchmarking.
-
----
-
-## 🎯 Project Objective
-
-The goal of PulseOps is to explore real-world backend engineering challenges and build a reliable, scalable event processing system.
-
-Rather than focusing only on CRUD operations, this project emphasizes asynchronous processing, fault tolerance, distributed systems concepts, and production-oriented backend design.
-
-**Status:** Active Development 🚀
-
-**Developer:** Yatender Kumar
-
-**GitHub:** https://github.com/Yatender-zoro
+`.github/workflows/ci.yml` restores and builds the .NET solution and installs/builds the frontend on pushes and pull requests targeting `main`.

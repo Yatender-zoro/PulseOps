@@ -2,6 +2,7 @@ using System.Text.Json;
 using PulseOps.Application.DTOs;
 using PulseOps.Application.Interfaces;
 using PulseOps.Domain.Entities;
+using PulseOps.Domain.Enums;
 
 namespace PulseOps.Application.Services;
 
@@ -54,6 +55,15 @@ public class EventService
 
         return events.Select(MapToResponse).ToList();
     }
+
+    public async Task<List<EventResponse>> GetAsync(Guid? projectId, EventStatus? status, int limit)
+    {
+        var events = await _eventRepository.GetAsync(projectId, status, limit);
+        return events.Select(MapToResponse).ToList();
+    }
+
+    public Task<DashboardSummaryResponse> GetDashboardSummaryAsync() =>
+        _eventRepository.GetDashboardSummaryAsync();
 
     private static EventResponse MapToResponse(Event eventItem)
     {

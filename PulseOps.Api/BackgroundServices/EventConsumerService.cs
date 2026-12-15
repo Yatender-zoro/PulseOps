@@ -38,6 +38,7 @@ public class EventConsumerService : BackgroundService
     {
         var database = _redisConnection.Database;
         var claimCursor = "0-0";
+        var consumerGroupReady = false;
 
         _logger.LogInformation(
             "Redis consumer {ConsumerName} started for group {ConsumerGroup}",
@@ -48,6 +49,30 @@ public class EventConsumerService : BackgroundService
         {
             try
             {
+                if (!consumerGroupReady)
+                {
+                    // Every API instance joins the same group. The first instance
+                    // creates it; later instances accept BUSYGROUP as initialized.
+                    try
+                    {
+                        await database.StreamCreateConsumerGroupAsync(
+                            StreamKey,
+                            ConsumerGroup,
+                            "0-0",
+                            createStream: true);
+                    }
+                    catch (RedisServerException ex) when (ex.Message.StartsWith("BUSYGROUP", StringComparison.Ordinal))
+                    {
+                        // Expected when another worker instance created the group first.
+                    }
+
+                    consumerGroupReady = true;
+                    _logger.LogInformation(
+                        "Redis consumer {ConsumerName} joined consumer group {ConsumerGroup}",
+                        _consumerName,
+                        ConsumerGroup);
+                }
+
                 var claimedMessages = await database.StreamAutoClaimAsync(
                     StreamKey,
                     ConsumerGroup,
@@ -85,6 +110,12 @@ public class EventConsumerService : BackgroundService
             }
             catch (Exception ex)
             {
+                if (ex is RedisServerException redisException &&
+                    redisException.Message.StartsWith("NOGROUP", StringComparison.Ordinal))
+                {
+                    consumerGroupReady = false;
+                }
+
                 _logger.LogError(ex, "Redis consumer {ConsumerName} encountered an error", _consumerName);
 
                 try
@@ -190,18 +221,77 @@ public class EventConsumerService : BackgroundService
         long attemptCount;
         try
         {
-            attemptCount = await database.HashIncrementAsync(AttemptCountsKey, entry.Id.ToString());
+            // Serialize ownership validation, retry accounting, DLQ insertion, and
+            // acknowledgement. A worker whose claim was superseded cannot DLQ a
+            // message another worker has already completed.
+            const string failureScript = """
+                local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1)
+                if #pending == 0 or pending[1][2] ~= ARGV[2] then
+                    return -1
+                end
+
+                local attempt = redis.call('HINCRBY', KEYS[2], ARGV[3], 1)
+                if attempt < tonumber(ARGV[5]) then
+                    return attempt
+                end
+
+                if redis.call('HEXISTS', KEYS[4], ARGV[3]) == 0 then
+                    local fields = {}
+                    for i = 6, #ARGV, 2 do
+                        fields[#fields + 1] = ARGV[i]
+                        fields[#fields + 1] = ARGV[i + 1]
+                    end
+                    fields[#fields + 1] = 'OriginalStreamEntryId'
+                    fields[#fields + 1] = ARGV[3]
+                    fields[#fields + 1] = 'FailureReason'
+                    fields[#fields + 1] = ARGV[4]
+                    fields[#fields + 1] = 'AttemptCount'
+                    fields[#fields + 1] = tostring(attempt)
+                    local deadLetterId = redis.call('XADD', KEYS[3], '*', unpack(fields))
+                    redis.call('HSET', KEYS[4], ARGV[3], deadLetterId)
+                end
+
+                redis.call('XACK', KEYS[1], ARGV[1], ARGV[3])
+                return attempt
+                """;
+
+            var scriptArguments = new RedisValue[5 + entry.Values.Length * 2];
+            scriptArguments[0] = ConsumerGroup;
+            scriptArguments[1] = _consumerName;
+            scriptArguments[2] = entry.Id.ToString();
+            scriptArguments[3] = failureReason;
+            scriptArguments[4] = MaximumAttempts;
+            for (var i = 0; i < entry.Values.Length; i++)
+            {
+                scriptArguments[5 + i * 2] = entry.Values[i].Name;
+                scriptArguments[6 + i * 2] = entry.Values[i].Value;
+            }
+
+            var result = await database.ScriptEvaluateAsync(
+                failureScript,
+                new RedisKey[] { StreamKey, AttemptCountsKey, DeadLetterStreamKey, DeadLetterIndexKey },
+                scriptArguments);
+            attemptCount = (long)result;
+
+            if (attemptCount < 0)
+            {
+                _logger.LogInformation(
+                    "Ignoring failure from consumer {ConsumerName} for stream entry {EntryId}; it no longer owns the pending entry",
+                    _consumerName,
+                    entry.Id);
+                return;
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception attemptException)
+        catch (Exception failureHandlingException)
         {
-            // Without a durable count, leave the message pending so recovery can retry.
+            // If Redis cannot atomically record the failure, retain the PEL entry.
             _logger.LogError(
-                attemptException,
-                "Could not record processing attempt for stream entry {EntryId}; it remains pending",
+                failureHandlingException,
+                "Could not record processing failure for stream entry {EntryId}; it remains pending",
                 entry.Id);
             return;
         }
@@ -214,67 +304,13 @@ public class EventConsumerService : BackgroundService
             entry.Id,
             failureReason);
 
-        if (attemptCount < MaximumAttempts)
+        if (attemptCount >= MaximumAttempts)
         {
-            return;
-        }
-
-        try
-        {
-            var deadLetterFields = entry.Values
-                .Append(new NameValueEntry("OriginalStreamEntryId", entry.Id))
-                .Append(new NameValueEntry("FailureReason", failureReason))
-                .Append(new NameValueEntry("AttemptCount", attemptCount))
-                .ToArray();
-
-            // Atomically check the original-ID index, append to the DLQ, and record
-            // the index. Repeated processing cannot append a second DLQ copy.
-            const string deadLetterScript = """
-                if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then
-                    return 0
-                end
-                local fields = {}
-                for i = 2, #ARGV do
-                    fields[#fields + 1] = ARGV[i]
-                end
-                local deadLetterId = redis.call('XADD', KEYS[1], '*', unpack(fields))
-                redis.call('HSET', KEYS[2], ARGV[1], deadLetterId)
-                return 1
-                """;
-
-            var scriptArguments = new RedisValue[1 + deadLetterFields.Length * 2];
-            scriptArguments[0] = entry.Id.ToString();
-            for (var i = 0; i < deadLetterFields.Length; i++)
-            {
-                scriptArguments[1 + i * 2] = deadLetterFields[i].Name;
-                scriptArguments[2 + i * 2] = deadLetterFields[i].Value;
-            }
-
-            await database.ScriptEvaluateAsync(
-                deadLetterScript,
-                new RedisKey[] { DeadLetterStreamKey, DeadLetterIndexKey },
-                scriptArguments);
-
-            await database.StreamAcknowledgeAsync(StreamKey, ConsumerGroup, entry.Id);
-
             _logger.LogError(
                 exception,
                 "Stream entry {EntryId} moved to the dead-letter stream after {AttemptCount} failed attempts",
                 entry.Id,
                 attemptCount);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception deadLetterException)
-        {
-            // Preserve the PEL entry if writing the DLQ or acknowledging fails.
-            // A retry can safely repeat the DLQ write with the same entry ID.
-            _logger.LogError(
-                deadLetterException,
-                "Could not move stream entry {EntryId} to the dead-letter stream; original remains pending",
-                entry.Id);
         }
     }
 

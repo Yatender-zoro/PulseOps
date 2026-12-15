@@ -50,6 +50,18 @@ public class ProjectService
         return project is null ? null : MapToResponse(project);
     }
 
+    public async Task<string?> RotateApiKeyAsync(Guid id)
+    {
+        var project = await _repository.GetByIdAsync(id);
+        if (project is null)
+            return null;
+
+        var apiKey = ApiKeyGenerator.Generate();
+        project.RotateApiKeyHash(ApiKeyGenerator.Hash(apiKey));
+        await _repository.UpdateApiKeyHashAsync(project);
+        return apiKey;
+    }
+
     private static ProjectResponse MapToResponse(Project project)
     {
         return new ProjectResponse(

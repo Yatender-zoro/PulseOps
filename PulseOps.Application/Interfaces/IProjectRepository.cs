@@ -10,4 +10,5 @@ public interface IProjectRepository
 
     Task<Project?> GetByIdAsync(Guid id);
     Task<Project?> GetByApiKeyHashAsync(string apiKeyHash);
+    Task UpdateApiKeyHashAsync(Project project);
 }
