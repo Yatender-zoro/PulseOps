@@ -78,6 +78,8 @@ jobs:
           context: ./PulseOps.Web
           file: PulseOps.Web/Dockerfile
           push: true
+          build-args: |
+            VITE_API_BASE_URL=
           tags: |
             ghcr.io/${{ steps.image.outputs.owner }}/${{ steps.image.outputs.repository }}-frontend:${{ github.sha }}
             ghcr.io/${{ steps.image.outputs.owner }}/${{ steps.image.outputs.repository }}-frontend:latest

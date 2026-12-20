@@ -1,0 +1,39 @@
+services:
+  postgres:
+    extends:
+      file: docker-compose.yml
+      service: postgres
+
+  redis:
+    extends:
+      file: docker-compose.yml
+      service: redis
+
+  api:
+    extends:
+      file: docker-compose.yml
+      service: api
+    image: ghcr.io/yatender-zoro/pulseops-api:latest
+    pull_policy: always
+    build: !reset null
+    ports: !reset []
+
+  worker:
+    extends:
+      file: docker-compose.yml
+      service: worker
+    image: ghcr.io/yatender-zoro/pulseops-api:latest
+    pull_policy: always
+    build: !reset null
+    entrypoint: ["dotnet", "PulseOps.Api.dll"]
+
+  frontend:
+    extends:
+      file: docker-compose.yml
+      service: frontend
+    image: ghcr.io/yatender-zoro/pulseops-frontend:latest
+    pull_policy: always
+    build: !reset null
+
+volumes:
+  postgres_data:

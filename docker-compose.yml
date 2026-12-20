@@ -68,6 +68,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    image: pulseops-frontend:local
     build:
       context: ./PulseOps.Web
       args:
