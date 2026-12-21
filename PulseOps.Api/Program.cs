@@ -134,7 +134,7 @@ app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapGet("/health", async (AppDbContext db, RedisConnection redis) =>
+Func<AppDbContext, RedisConnection, Task<IResult>> healthCheck = async (AppDbContext db, RedisConnection redis) =>
 {
     try
     {
@@ -147,6 +147,8 @@ app.MapGet("/health", async (AppDbContext db, RedisConnection redis) =>
     {
         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
-});
+};
+app.MapGet("/health", healthCheck);
+app.MapGet("/api/status", healthCheck);
 
 app.Run();

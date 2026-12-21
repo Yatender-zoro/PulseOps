@@ -85,7 +85,7 @@ function App() {
   }, [currentUser, load])
 
   useEffect(() => {
-    const checkHealth = () => api.get('/health').then(() => setSystemOnline(true)).catch(() => setSystemOnline(false))
+    const checkHealth = () => api.get('/api/status').then(() => setSystemOnline(true)).catch(() => setSystemOnline(false))
     void checkHealth()
     const timer = window.setInterval(() => { void checkHealth() }, 15000)
     return () => window.clearInterval(timer)
