@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using PulseOps.Domain.Entities;
+using PulseOps.Api.Authentication;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -26,12 +27,14 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 var jwtKey = builder.Configuration["Jwt:SigningKey"];
 if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
     throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 bytes.");
+var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? JwtConfigurationDefaults.Issuer;
+var jwtAudience = builder.Configuration["Jwt:Audience"] ?? JwtConfigurationDefaults.Audience;
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
     options.TokenValidationParameters = new TokenValidationParameters
     {
-        ValidateIssuer = true, ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        ValidateAudience = true, ValidAudience = builder.Configuration["Jwt:Audience"],
+        ValidateIssuer = true, ValidIssuer = jwtIssuer,
+        ValidateAudience = true, ValidAudience = jwtAudience,
         ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
         ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30)
     };

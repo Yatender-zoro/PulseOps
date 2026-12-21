@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using PulseOps.Application.Interfaces;
 using PulseOps.Domain.Entities;
+using PulseOps.Api.Authentication;
 
 namespace PulseOps.Api.Controllers;
 
@@ -83,7 +84,9 @@ public sealed class AuthController(IUserRepository users, IConfiguration configu
     private string CreateAccessToken(User user)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(configuration["Jwt:SigningKey"]!));
-        var token = new JwtSecurityToken(configuration["Jwt:Issuer"], configuration["Jwt:Audience"],
+        var token = new JwtSecurityToken(
+            configuration["Jwt:Issuer"] ?? JwtConfigurationDefaults.Issuer,
+            configuration["Jwt:Audience"] ?? JwtConfigurationDefaults.Audience,
             new[] { new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Email, user.Email) },
             expires: DateTime.UtcNow.AddMinutes(10), signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);
