@@ -39,6 +39,7 @@ services:
       Jwt__Issuer: ${JWT_ISSUER:-PulseOps}
       Jwt__Audience: ${JWT_AUDIENCE:-PulseOps.Web}
       Frontend__Origin: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      Worker__Enabled: "false"
     ports:
       - "8080:8080"
     depends_on:
@@ -68,6 +69,7 @@ services:
       Jwt__Issuer: ${JWT_ISSUER:-PulseOps}
       Jwt__Audience: ${JWT_AUDIENCE:-PulseOps.Web}
       Frontend__Origin: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      Worker__Enabled: "true"
     depends_on:
       api:
         condition: service_healthy

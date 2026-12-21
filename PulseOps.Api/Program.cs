@@ -87,7 +87,8 @@ builder.Services.AddScoped<IUserRepository, PostgresUserRepository>();
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<IEventPublisher, RedisEventPublisher>();
-builder.Services.AddHostedService<EventConsumerService>();
+if (builder.Configuration.GetValue<bool>("Worker:Enabled"))
+    builder.Services.AddHostedService<EventConsumerService>();
 
 builder.Services.AddSingleton<RedisConnection>(sp =>
 {

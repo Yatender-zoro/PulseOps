@@ -51,11 +51,15 @@ Requirements: Docker Desktop with Compose.
    docker compose up --build -d
    ```
 
-   To run two extra worker instances in the same Redis consumer group, use `docker compose up --build -d --scale worker=2`. The API process also runs a consumer.
+   To run two extra worker instances in the same Redis consumer group, use `docker compose up --build -d --scale worker=2`. The API service has `Worker__Enabled=false`; each separate Compose worker container enables the existing `EventConsumerService`.
 
 4. Open the dashboard at [http://localhost:3000](http://localhost:3000), enter `ADMIN_API_KEY` in **Settings**, and manage the workspace. Swagger is available at [http://localhost:8080/swagger](http://localhost:8080/swagger).
 
 The API applies EF Core migrations at startup. Compose waits for PostgreSQL and Redis health checks before starting the API. PostgreSQL and Redis remain on the private Compose network; only the API and dashboard ports are published. The database volume persists across restarts. `docker compose down -v` deletes that volume and all stored data; use it only when you intend to reset the database.
+
+### Render background worker
+
+For a Render deployment that runs the worker inside the API instance, set the API service environment variable `Worker__Enabled=true`. ASP.NET Core maps this double-underscore variable to `Worker:Enabled`; the API then starts the existing Redis stream consumer as a hosted service. Do not create a separate worker service for this mode. The local Compose API keeps it disabled and the Compose worker container enables it.
 
 ### Local development without containers
 
