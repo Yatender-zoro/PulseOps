@@ -88,8 +88,22 @@ public sealed class AuthController(IUserRepository users, IConfiguration configu
             expires: DateTime.UtcNow.AddMinutes(10), signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
-    private void SetCookie(string raw) => Response.Cookies.Append(CookieName, raw, new CookieOptions { HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/api/auth", Expires = DateTimeOffset.UtcNow.Add(RefreshLifetime) });
-    private void ClearCookie() => Response.Cookies.Delete(CookieName, new CookieOptions { HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/api/auth" });
+    private void SetCookie(string raw) => Response.Cookies.Append(CookieName, raw, CookieOptions());
+    private void ClearCookie() => Response.Cookies.Delete(CookieName, CookieOptions());
+    private CookieOptions CookieOptions()
+    {
+        var frontendOrigin = configuration["Frontend:Origin"];
+        var crossSite = Uri.TryCreate(frontendOrigin, UriKind.Absolute, out var frontendUri) &&
+            !string.Equals(frontendUri.Host, Request.Host.Host, StringComparison.OrdinalIgnoreCase);
+        return new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = Request.IsHttps || (crossSite && frontendUri!.Scheme == Uri.UriSchemeHttps),
+            SameSite = crossSite ? SameSiteMode.None : SameSiteMode.Strict,
+            Path = "/api/auth",
+            Expires = DateTimeOffset.UtcNow.Add(RefreshLifetime)
+        };
+    }
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     private static bool ValidEmail(string? email) => !string.IsNullOrWhiteSpace(email) && email.Length <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var address) && address.Address == email;
     public sealed record Credentials(string Email, string Password);
