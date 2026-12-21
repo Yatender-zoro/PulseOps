@@ -61,6 +61,10 @@ The API applies EF Core migrations at startup. Compose waits for PostgreSQL and 
 
 For a Render deployment that runs the worker inside the API instance, set the API service environment variable `Worker__Enabled=true`. ASP.NET Core maps this double-underscore variable to `Worker:Enabled`; the API then starts the existing Redis stream consumer as a hosted service. Do not create a separate worker service for this mode. The local Compose API keeps it disabled and the Compose worker container enables it.
 
+### Vercel frontend and Render API
+
+Set the Vercel project **Root Directory** to `PulseOps.Web`. Leave `VITE_API_BASE_URL` unset so the frontend uses relative API URLs; `vercel.json` rewrites `/api/*` and `/swagger/*` requests through Vercel to the Render API, making browser requests same-origin. On Render, set `Frontend__Origin` to `https://pulseops-dashboard-yatender.vercel.app` exactly, with no trailing slash.
+
 ### Local development without containers
 
 Run PostgreSQL and Redis locally, set configuration using environment variables or .NET user secrets, then start the API and UI:
@@ -139,13 +143,14 @@ The current suite covers project creation and retrieval, generated API-key hash 
 
 ![CI](https://github.com/Yatender-zoro/PulseOps/actions/workflows/ci.yml/badge.svg?branch=main)
 
-The GitHub Actions workflow at `.github/workflows/ci.yml` runs on every push to `main` and every pull request targeting `main`. It uses read-only repository permissions and does not publish images or deploy the application.
+The GitHub Actions workflow at `.github/workflows/ci.yml` runs on every push to `main` and every pull request targeting `main`. Build and test jobs run on both event types. A separate publish job has `packages: write` permission only on pushes to `main`; it publishes API and frontend images to GHCR without deploying the application.
 
 The workflow runs three jobs:
 
 1. **.NET build and tests** sets up .NET 10, restores the solution, caches NuGet packages, builds in Release, and runs the xUnit suite. Any test failure fails CI.
 2. **Frontend type check and build** sets up Node.js 22, installs from `package-lock.json` with `npm ci`, and runs `npm run build`. The build script runs TypeScript project checks (`tsc -b`) before Vite creates the production bundle; the project has no separate lint script.
-3. **Docker image builds** validates the API, Worker, and frontend Docker images with the repository's build contexts. API and Worker share the API Dockerfile and are built as separate image targets for validation. The job does not log in to a registry or push images. Image builds use GitHub Actions layer caching and do not need Compose runtime secrets.
+3. **Docker image builds** validates the API, Worker, and frontend Docker images with the repository's build contexts. API and Worker share the API Dockerfile and are built as separate image targets for validation. This job does not log in or push. Image builds use GitHub Actions layer caching and do not need Compose runtime secrets.
+4. **Publish production images** runs only after the other jobs pass on a push to `main`. It logs in to GHCR with the job-scoped `GITHUB_TOKEN` permission and publishes `ghcr.io/yatender-zoro/pulseops-api` and `ghcr.io/yatender-zoro/pulseops-frontend`, each tagged with the commit SHA and `latest`. Pull requests never publish images.
 
 Run the same checks locally from the repository root:
 

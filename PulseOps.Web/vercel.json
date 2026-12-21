@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://pulseops-799c.onrender.com/api/:path*"
+    },
+    {
+      "source": "/swagger/:path*",
+      "destination": "https://pulseops-799c.onrender.com/swagger/:path*"
+    }
+  ]
+}
