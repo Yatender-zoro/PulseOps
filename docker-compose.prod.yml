@@ -17,6 +17,8 @@ services:
     pull_policy: always
     build: !reset null
     ports: !reset []
+    environment:
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
 
   worker:
     extends:

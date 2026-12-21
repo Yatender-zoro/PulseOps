@@ -15,14 +15,15 @@ public class ProjectService
     }
 
     public async Task<CreateProjectResponse> CreateAsync(
-        CreateProjectRequest request)
+        CreateProjectRequest request, Guid? ownerUserId = null)
     {
         var apiKey = ApiKeyGenerator.Generate();
         var apiKeyHash = ApiKeyGenerator.Hash(apiKey);
-        var project = Project.Create(
+        var project = Project.CreateForOwner(
             request.Name,
             request.Description,
-            apiKeyHash
+            apiKeyHash,
+            ownerUserId
         );
 
         await _repository.AddAsync(project);
@@ -35,6 +36,11 @@ public class ProjectService
             apiKey
         );
     }
+
+    public async Task<List<ProjectResponse>> GetByOwnerAsync(Guid ownerId) =>
+        (await _repository.GetByOwnerAsync(ownerId)).Select(MapToResponse).ToList();
+
+    public Task<bool> IsOwnedByAsync(Guid projectId, Guid ownerId) => _repository.IsOwnedByAsync(projectId, ownerId);
 
     public async Task<List<ProjectResponse>> GetAllAsync()
     {
@@ -60,6 +66,24 @@ public class ProjectService
         project.RotateApiKeyHash(ApiKeyGenerator.Hash(apiKey));
         await _repository.UpdateApiKeyHashAsync(project);
         return apiKey;
+    }
+
+    public async Task<bool> UpdateAsync(Guid id, string name, string description)
+    {
+        var project = await _repository.GetByIdAsync(id);
+        if (project is null) return false;
+        project.UpdateDetails(name, description);
+        await _repository.UpdateApiKeyHashAsync(project);
+        return true;
+    }
+
+    public async Task<bool> RevokeApiKeyAsync(Guid id)
+    {
+        var project = await _repository.GetByIdAsync(id);
+        if (project is null) return false;
+        project.RotateApiKeyHash(PulseOps.Application.Security.ApiKeyGenerator.Hash(Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")));
+        await _repository.UpdateApiKeyHashAsync(project);
+        return true;
     }
 
     private static ProjectResponse MapToResponse(Project project)

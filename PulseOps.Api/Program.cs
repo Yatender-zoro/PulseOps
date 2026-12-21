@@ -11,6 +11,11 @@ using System.Threading.RateLimiting;
 using System.Text.Json.Serialization;
 using Microsoft.OpenApi;
 using PulseOps.Api.Swagger;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
+using PulseOps.Domain.Entities;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,10 +23,27 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers().AddJsonOptions(options =>
     options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+var jwtKey = builder.Configuration["Jwt:SigningKey"];
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+    throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 bytes.");
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true, ValidIssuer = builder.Configuration["Jwt:Issuer"],
+        ValidateAudience = true, ValidAudience = builder.Configuration["Jwt:Audience"],
+        ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+        ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30)
+    };
+});
+builder.Services.AddAuthorization();
+builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+var frontendOrigin = builder.Configuration["Frontend:Origin"] ?? "http://localhost:3000";
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
-    .WithOrigins(builder.Configuration["Frontend:Origin"] ?? "http://localhost:3000")
+    .WithOrigins(frontendOrigin)
     .AllowAnyHeader()
-    .AllowAnyMethod()));
+    .AllowAnyMethod()
+    .AllowCredentials()));
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -60,6 +82,7 @@ builder.Services.AddSwaggerGen(options =>
 });
 builder.Services.AddScoped<IProjectRepository,PostgresProjectRepository>();
 builder.Services.AddScoped<IEventRepository,PostgresEventRepository>();
+builder.Services.AddScoped<IUserRepository, PostgresUserRepository>();
 
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<EventService>();
@@ -83,6 +106,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
+
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -99,6 +124,7 @@ app.UseRouting();
 app.UseCors();
 app.UseMiddleware<ApiKeyAuthenticationMiddleware>();
 app.UseMiddleware<AdminApiKeyMiddleware>();
+app.UseAuthentication();
 app.UseRateLimiter();
 
 app.UseAuthorization();

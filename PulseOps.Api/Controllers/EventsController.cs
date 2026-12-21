@@ -4,6 +4,8 @@ using PulseOps.Domain.Enums;
 using PulseOps.Infrastructure.Redis;
 using PulseOps.Application.DTOs;
 using PulseOps.Application.Services;
+using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
 
 namespace PulseOps.Api.Controllers;
 
@@ -13,11 +15,13 @@ public class EventsController : ControllerBase
 {
     private readonly EventService _eventService;
     private readonly RedisResponseCache _cache;
+    private readonly ProjectService _projects;
 
-    public EventsController(EventService eventService, RedisResponseCache cache)
+    public EventsController(EventService eventService, RedisResponseCache cache, ProjectService projects)
     {
         _eventService = eventService;
         _cache = cache;
+        _projects = projects;
     }
 
     [HttpPost("events")]
@@ -45,8 +49,10 @@ public class EventsController : ControllerBase
     }
 
     [HttpGet("projects/{projectId:guid}/events")]
+    [Authorize]
     public async Task<IActionResult> GetProjectEvents(Guid projectId)
     {
+        if (!await _projects.IsOwnedByAsync(projectId, CurrentUserId())) return NotFound();
         var key = $"pulseops:cache:events:project:{projectId}";
         var result = await _cache.GetAsync<List<EventResponse>>(key);
         if (result is null)
@@ -59,11 +65,21 @@ public class EventsController : ControllerBase
     }
 
     [HttpGet("events")]
+    [Authorize]
     public async Task<IActionResult> GetEvents(
         [FromQuery] Guid? projectId,
         [FromQuery] EventStatus? status,
         [FromQuery] int limit = 100)
     {
+        var ownerId = CurrentUserId();
+        if (projectId.HasValue && !await _projects.IsOwnedByAsync(projectId.Value, ownerId)) return NotFound();
+        if (!projectId.HasValue)
+        {
+            var ownProjects = await _projects.GetByOwnerAsync(ownerId);
+            var ownEvents = new List<EventResponse>();
+            foreach (var project in ownProjects) ownEvents.AddRange(await _eventService.GetByProjectIdAsync(project.Id));
+            return Ok(ownEvents.Where(e => !status.HasValue || e.Status == status).OrderByDescending(e => e.ReceivedAtUtc).Take(limit));
+        }
         if (limit is < 1 or > 500)
             return BadRequest(new { message = "Limit must be between 1 and 500." });
 
@@ -78,8 +94,14 @@ public class EventsController : ControllerBase
     }
 
     [HttpGet("dashboard/summary")]
+    [Authorize]
     public async Task<IActionResult> GetDashboardSummary()
     {
+        var ownProjects = await _projects.GetByOwnerAsync(CurrentUserId());
+        var ownEvents = new List<EventResponse>();
+        foreach (var project in ownProjects) ownEvents.AddRange(await _eventService.GetByProjectIdAsync(project.Id));
+        return Ok(new DashboardSummaryResponse(ownEvents.Count, ownEvents.Count(e => e.Status == EventStatus.Processed), ownEvents.Count(e => e.Status == EventStatus.Pending), ownEvents.Count(e => e.Status == EventStatus.Failed), ownEvents.Count == 0 ? 0 : Math.Round(ownEvents.Count(e => e.Status == EventStatus.Processed) * 100d / ownEvents.Count, 2), ownEvents.OrderByDescending(e => e.ReceivedAtUtc).Take(10).ToList()));
+#pragma warning disable CS0162
         const string key = "pulseops:cache:dashboard:summary";
         var summary = await _cache.GetAsync<DashboardSummaryResponse>(key);
         if (summary is null)
@@ -88,11 +110,15 @@ public class EventsController : ControllerBase
             await _cache.SetAsync(key, summary, TimeSpan.FromSeconds(5));
         }
         return Ok(summary);
+#pragma warning restore CS0162
     }
 
     [HttpGet("events/{id:guid}")]
+    [Authorize]
     public async Task<IActionResult> GetEventById(Guid id)
     {
+        var eventRecord = await _eventService.GetByIdAsync(id);
+        if (eventRecord is null || !await _projects.IsOwnedByAsync(eventRecord.ProjectId, CurrentUserId())) return NotFound();
         var key = $"pulseops:cache:events:{id}";
         var result = await _cache.GetAsync<EventResponse>(key);
         if (result is null)
@@ -107,4 +133,6 @@ public class EventsController : ControllerBase
 
         return Ok(result);
     }
+
+    private Guid CurrentUserId() => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 }

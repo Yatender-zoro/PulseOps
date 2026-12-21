@@ -16,9 +16,7 @@ public sealed class AdminApiKeyMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments("/api") ||
-            (context.Request.Path.Equals("/api/events", StringComparison.OrdinalIgnoreCase) &&
-             HttpMethods.IsPost(context.Request.Method)))
+        if (!context.Request.Path.StartsWithSegments("/api/admin"))
         {
             await _next(context);
             return;

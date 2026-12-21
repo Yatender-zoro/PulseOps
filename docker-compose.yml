@@ -35,6 +35,9 @@ services:
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulseops};Username=${POSTGRES_USER:-pulseops};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       Redis__ConnectionString: redis:6379
       Admin__ApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}
+      Jwt__Issuer: ${JWT_ISSUER:-PulseOps}
+      Jwt__Audience: ${JWT_AUDIENCE:-PulseOps.Web}
       Frontend__Origin: ${FRONTEND_ORIGIN:-http://localhost:3000}
     ports:
       - "8080:8080"
@@ -61,6 +64,9 @@ services:
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulseops};Username=${POSTGRES_USER:-pulseops};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       Redis__ConnectionString: redis:6379
       Admin__ApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}
+      Jwt__Issuer: ${JWT_ISSUER:-PulseOps}
+      Jwt__Audience: ${JWT_AUDIENCE:-PulseOps.Web}
       Frontend__Origin: ${FRONTEND_ORIGIN:-http://localhost:3000}
     depends_on:
       api:
@@ -72,7 +78,7 @@ services:
     build:
       context: ./PulseOps.Web
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     ports:
       - "3000:80"
     depends_on:

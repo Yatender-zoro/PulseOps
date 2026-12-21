@@ -76,12 +76,56 @@ namespace PulseOps.Infrastructure.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("OwnerUserId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ApiKeyHash")
                         .IsUnique();
 
+                    b.HasIndex("OwnerUserId");
+
                     b.ToTable("Projects");
+                });
+
+            modelBuilder.Entity("PulseOps.Domain.Entities.User", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Email").IsRequired().HasColumnType("text");
+                    b.Property<string>("PasswordHash").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("Email").IsUnique();
+                    b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("PulseOps.Domain.Entities.RefreshToken", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("ExpiresAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("UserId").HasColumnType("uuid");
+                    b.Property<DateTime?>("RevokedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ReplacedByTokenHash").HasColumnType("text");
+                    b.Property<string>("TokenHash").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("TokenHash").IsUnique();
+                    b.HasIndex("UserId");
+                    b.ToTable("RefreshTokens");
+                });
+
+            modelBuilder.Entity("PulseOps.Domain.Entities.ProjectOwnershipAudit", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<string>("Actor").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("AssignedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("ProjectId").HasColumnType("uuid");
+                    b.Property<Guid>("UserId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("ProjectId");
+                    b.HasIndex("UserId");
+                    b.ToTable("ProjectOwnershipAudits");
                 });
 
             modelBuilder.Entity("PulseOps.Domain.Entities.Event", b =>
@@ -91,6 +135,19 @@ namespace PulseOps.Infrastructure.Data.Migrations
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("PulseOps.Domain.Entities.Project", b =>
+                {
+                    b.HasOne("PulseOps.Domain.Entities.User", null).WithMany().HasForeignKey("OwnerUserId").OnDelete(DeleteBehavior.Restrict);
+                });
+            modelBuilder.Entity("PulseOps.Domain.Entities.RefreshToken", b =>
+                {
+                    b.HasOne("PulseOps.Domain.Entities.User", null).WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                });
+            modelBuilder.Entity("PulseOps.Domain.Entities.ProjectOwnershipAudit", b =>
+                {
+                    b.HasOne("PulseOps.Domain.Entities.User", null).WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 #pragma warning restore 612, 618
         }

@@ -102,13 +102,25 @@ Ingestion is limited to 60 requests per minute per project, per API process by d
 
 ## Verification
 
-The source tree does not currently contain an automated test project. Builds performed during this completion work:
+`PulseOps.Tests` is the automated test project. The following verification notes describe earlier local checks:
 
 - `dotnet build PulseOps.slnx --no-restore -c Release` — passed with no warnings.
 - `npm run build` in `PulseOps.Web` — passed.
 - `dotnet list PulseOps.slnx package --vulnerable --include-transitive --no-restore` — no vulnerable packages reported.
 - `docker compose config --quiet` — passed with required environment values supplied.
 - Docker image builds and end-to-end behavior could not be run here because the Docker Desktop daemon was unavailable.
+
+## Automated tests
+
+`PulseOps.Tests` is an xUnit test project included in `PulseOps.slnx`, so `dotnet test` discovers and runs it with the solution. Unit tests use Moq for repository and publisher boundaries and do not require PostgreSQL, Redis, Docker, production credentials, or Compose volumes. The project also references Testcontainers PostgreSQL and Redis packages for isolated integration tests; those integration scenarios are not yet implemented. `Microsoft.AspNetCore.Mvc.Testing` is available for future full-host API tests.
+
+Run the unit suite with:
+
+```powershell
+dotnet test PulseOps.slnx -c Release
+```
+
+The current suite covers project creation and retrieval, generated API-key hash persistence, ingestion middleware acceptance and rejection, admin-key acceptance and rejection, valid event persistence-before-publish ordering, invalid JSON rejection, and the current publish-failure behavior. Worker consumer-group reliability, Lua concurrency/DLQ/replay behavior, PostgreSQL repository idempotency, HTTP rate limiting, and full API integration remain test gaps. Testcontainers integration tests should use disposable containers and be skipped or separately selected when Docker is unavailable.
 
 ## Known limitations
 
@@ -121,4 +133,29 @@ The source tree does not currently contain an automated test project. Builds per
 
 ## CI
 
-`.github/workflows/ci.yml` restores and builds the .NET solution and installs/builds the frontend on pushes and pull requests targeting `main`.
+![CI](https://github.com/Yatender-zoro/PulseOps/actions/workflows/ci.yml/badge.svg?branch=main)
+
+The GitHub Actions workflow at `.github/workflows/ci.yml` runs on every push to `main` and every pull request targeting `main`. It uses read-only repository permissions and does not publish images or deploy the application.
+
+The workflow runs three jobs:
+
+1. **.NET build and tests** sets up .NET 10, restores the solution, caches NuGet packages, builds in Release, and runs the xUnit suite. Any test failure fails CI.
+2. **Frontend type check and build** sets up Node.js 22, installs from `package-lock.json` with `npm ci`, and runs `npm run build`. The build script runs TypeScript project checks (`tsc -b`) before Vite creates the production bundle; the project has no separate lint script.
+3. **Docker image builds** validates the API, Worker, and frontend Docker images with the repository's build contexts. API and Worker share the API Dockerfile and are built as separate image targets for validation. The job does not log in to a registry or push images. Image builds use GitHub Actions layer caching and do not need Compose runtime secrets.
+
+Run the same checks locally from the repository root:
+
+```powershell
+dotnet restore PulseOps.slnx
+dotnet build PulseOps.slnx --configuration Release --no-restore
+dotnet test PulseOps.slnx --configuration Release --no-build --no-restore
+Push-Location PulseOps.Web
+npm ci
+npm run build
+Pop-Location
+docker build -f PulseOps.Api/Dockerfile -t pulseops-api:ci .
+docker build -f PulseOps.Api/Dockerfile -t pulseops-worker:ci .
+docker build -f PulseOps.Web/Dockerfile -t pulseops-frontend:ci PulseOps.Web
+```
+
+The Docker commands validate image construction only; they do not start Compose services, require production secrets, or deploy anything.

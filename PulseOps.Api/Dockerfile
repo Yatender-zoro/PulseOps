@@ -5,7 +5,7 @@ COPY PulseOps.Api/PulseOps.Api.csproj PulseOps.Api/
 COPY PulseOps.Application/PulseOps.Application.csproj PulseOps.Application/
 COPY PulseOps.Domain/PulseOps.Domain.csproj PulseOps.Domain/
 COPY PulseOps.Infrastructure/PulseOps.Infrastructure.csproj PulseOps.Infrastructure/
-RUN dotnet restore PulseOps.slnx
+RUN dotnet restore PulseOps.Api/PulseOps.Api.csproj
 COPY . .
 RUN dotnet publish PulseOps.Api/PulseOps.Api.csproj -c Release -o /app/publish --no-restore
 

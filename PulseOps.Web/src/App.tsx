@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, type DashboardSummary, type DeadLetter, type EventStatus, type Project, type PulseEvent } from './api'
+﻿import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, setAccessToken, type AuthUser, type DashboardSummary, type DeadLetter, type EventStatus, type Project, type PulseEvent } from './api'
 
 type Page = 'Overview' | 'Projects' | 'API keys' | 'Events' | 'Dead letter queue' | 'Settings'
 const pages: Page[] = ['Overview', 'Projects', 'API keys', 'Events', 'Dead letter queue', 'Settings']
@@ -7,9 +7,13 @@ const icon: Record<Page, string> = { Overview: '◫', Projects: '▦', 'API keys
 const emptySummary: DashboardSummary = { totalEvents: 0, processedEvents: 0, pendingEvents: 0, failedEvents: 0, successRatePercent: 0, recentEvents: [] }
 
 function App() {
+  const [authReady, setAuthReady] = useState(false)
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
+  const [authForm, setAuthForm] = useState({ email: '', password: '' })
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
   const [page, setPage] = useState<Page>('Overview')
-  const [adminKey, setAdminKey] = useState(sessionStorage.getItem('pulseops.adminKey') ?? '')
-  const [adminDraft, setAdminDraft] = useState(adminKey)
   const [summary, setSummary] = useState(emptySummary)
   const [events, setEvents] = useState<PulseEvent[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -29,8 +33,28 @@ function App() {
   const [ingestKey, setIngestKey] = useState('')
   const [eventForm, setEventForm] = useState({ eventType: '', payload: '{\n  \n}' })
 
+  useEffect(() => {
+    api.post<{ accessToken: string; user: AuthUser }>('/api/auth/refresh')
+      .then(({ data }) => { setAccessToken(data.accessToken); setCurrentUser(data.user) })
+      .catch(() => { setAccessToken(null); setCurrentUser(null) })
+      .finally(() => setAuthReady(true))
+  }, [])
+  const submitAuth = async (event: React.FormEvent) => {
+    event.preventDefault(); setAuthBusy(true); setAuthError('')
+    try {
+      const { data } = await api.post<{ accessToken: string; user: AuthUser }>(`/api/auth/${authMode === 'register' ? 'register' : 'login'}`, authForm)
+      setAccessToken(data.accessToken); setCurrentUser(data.user); setPage('Overview')
+    } catch (error) {
+      const response = (error as { response?: { data?: { message?: string } } }).response
+      setAuthError(response?.data?.message ?? (authMode === 'register' ? 'Could not create the account.' : 'Email or password is incorrect.'))
+    } finally { setAuthBusy(false) }
+  }
+  const logout = async () => {
+    try { await api.post('/api/auth/logout') } finally { setAccessToken(null); setCurrentUser(null); setProjects([]); setEvents([]); setDeadLetters([]) }
+  }
+
   const load = useCallback(async () => {
-    if (!adminKey) return
+    if (!currentUser) return
     setLoading(true)
     setError('')
     try {
@@ -50,15 +74,15 @@ function App() {
     } finally {
       setLoading(false)
     }
-  }, [adminKey, statusFilter, projectFilter])
+  }, [currentUser, statusFilter, projectFilter])
 
   useEffect(() => { void load() }, [load])
 
   useEffect(() => {
-    if (!adminKey) return
+    if (!currentUser) return
     const timer = window.setInterval(() => { void load() }, 15000)
     return () => window.clearInterval(timer)
-  }, [adminKey, load])
+  }, [currentUser, load])
 
   useEffect(() => {
     const checkHealth = () => api.get('/health').then(() => setSystemOnline(true)).catch(() => setSystemOnline(false))
@@ -66,14 +90,6 @@ function App() {
     const timer = window.setInterval(() => { void checkHealth() }, 15000)
     return () => window.clearInterval(timer)
   }, [])
-
-  const saveAdminKey = () => {
-    const trimmed = adminDraft.trim()
-    if (!trimmed) return
-    sessionStorage.setItem('pulseops.adminKey', trimmed)
-    setAdminKey(trimmed)
-    setNotice('Management key saved for this browser session.')
-  }
 
   const createProject = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -84,7 +100,7 @@ function App() {
       setNewProject({ name: '', description: '' })
       setNotice('Project created. Copy its ingestion key now; it is shown only once.')
       await load()
-    } catch { setError('Project creation failed. Check the management key and form fields.') }
+    } catch { setError('Project creation failed. Check the project details and try again.') }
   }
 
   const rotateKey = async (projectId: string) => {
@@ -95,6 +111,12 @@ function App() {
       setOneTimeKeyProjectId(projectId)
       setNotice('Key rotated. Copy the new key now; it is shown only once.')
     } catch { setError('Key rotation failed.') }
+  }
+
+  const revokeKey = async (projectId: string) => {
+    if (!window.confirm('Revoke this project key? It will stop authenticating immediately.')) return
+    try { await api.delete(`/api/projects/${projectId}/api-key`); setNotice('Project API key revoked.') }
+    catch { setError('Key revocation failed.') }
   }
 
   const replay = async (entryId: string) => {
@@ -118,6 +140,17 @@ function App() {
 
   const processedPercent = useMemo(() => summary.totalEvents ? Math.round(summary.processedEvents / summary.totalEvents * 100) : 0, [summary])
 
+  if (!authReady) return <div className="auth-shell"><div className="auth-card">Checking your session…</div></div>
+  if (!currentUser) return <div className="auth-shell"><form className="auth-card" onSubmit={submitAuth}>
+    <div className="brand"><div className="brand-mark">P</div><div><b>PulseOps</b><small>DEVELOPER WORKSPACE</small></div></div>
+    <div className="auth-heading"><div className="eyebrow">{authMode === 'login' ? 'WELCOME BACK' : 'CREATE ACCOUNT'}</div><h1>{authMode === 'login' ? 'Sign in' : 'Register'}</h1><p>{authMode === 'login' ? 'Sign in to manage your projects and events.' : 'Create an account for your event projects.'}</p></div>
+    {authError && <div className="alert error" role="alert">{authError}</div>}
+    <label>Email<input type="email" autoComplete="email" required value={authForm.email} onChange={e => setAuthForm({ ...authForm, email: e.target.value })}/></label>
+    <label>Password<input type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} minLength={authMode === 'register' ? 12 : undefined} required value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })}/>{authMode === 'register' && <small>Use at least 12 characters.</small>}</label>
+    <button className="button primary auth-submit" disabled={authBusy}>{authBusy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+    <p className="auth-switch">{authMode === 'login' ? 'New to PulseOps?' : 'Already registered?'} <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError('') }}>{authMode === 'login' ? 'Create an account' : 'Sign in'}</button></p>
+  </form></div>
+
   return <div className="shell min-h-screen">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark">P</div><div><b>PulseOps</b><small>EVENT CONTROL PLANE</small></div></div>
@@ -127,13 +160,12 @@ function App() {
     </aside>
 
     <main className="main">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>{page}</b></div><div className="top-actions"><span className="live"><i/> LIVE</span><button className="icon-button" aria-label="Refresh" onClick={() => void load()}>↻</button><div className="avatar">PO</div></div></header>
+      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>{page}</b></div><div className="top-actions"><span className="live"><i/> LIVE</span><button className="icon-button" aria-label="Refresh" onClick={() => void load()}>↻</button><span className="user-email">{currentUser.email}</span><button className="button secondary" onClick={() => void logout()}>Log out</button></div></header>
       <div className="content">
         <div className="page-heading"><div><div className="eyebrow">PULSEOPS / {page.toUpperCase()}</div><h1>{page === 'Overview' ? 'Event operations' : page}</h1><p>{page === 'Overview' ? 'Monitor the health and throughput of your event pipeline.' : pageDescription(page)}</p></div><div className="heading-actions"><span className="refresh-label">Auto refresh · 15s</span><button className="button secondary" onClick={() => void load()}>↻ <span>Refresh</span></button></div></div>
 
         {error && <div className="alert error"><span>!</span>{error}<button onClick={() => setError('')}>×</button></div>}
         {notice && <div className="alert success"><span>✓</span>{notice}<button onClick={() => setNotice('')}>×</button></div>}
-        {!adminKey && page !== 'Settings' && <div className="alert info"><span>i</span>Connect the management API key in Settings to load workspace data.<button onClick={() => setPage('Settings')}>Open settings →</button></div>}
 
         {page === 'Overview' && <>
           <section className="metrics">
@@ -151,15 +183,15 @@ function App() {
           <section className="panel table-panel"><div className="panel-heading"><div><h2>Recent activity</h2><p>Latest events across your projects</p></div><button className="text-button" onClick={() => setPage('Events')}>View all events →</button></div><EventTable events={summary.recentEvents} projects={projects} onSelect={setSelectedEvent}/></section>
         </>}
 
-        {page === 'Projects' && <section className="two-column"><div className="panel"><div className="panel-heading"><div><h2>Your projects</h2><p>{projects.length} projects in this workspace</p></div></div>{projects.length ? <div className="project-list">{projects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">{p.name.slice(0,1).toUpperCase()}</div><div className="project-info"><b>{p.name}</b><span>{p.description || 'No description'} · Created {date(p.createdAtUtc)}</span></div><button className="button small secondary" onClick={() => setSelectedProject(p)}>Details</button></div>)}</div> : <Empty title="No projects yet" detail="Create a project to start sending events."/>}</div><div className="panel form-panel"><h2>Create a project</h2><p>Each project gets its own isolated ingestion key.</p><form onSubmit={createProject}><label>Project name<input required value={newProject.name} onChange={e => setNewProject({ ...newProject, name: e.target.value })} placeholder="e.g. Production app"/></label><label>Description <span className="optional">OPTIONAL</span><textarea rows={4} value={newProject.description} onChange={e => setNewProject({ ...newProject, description: e.target.value })} placeholder="What will this project track?"/></label><button className="button primary" disabled={!adminKey}>＋ Create project</button></form></div></section>}
+        {page === 'Projects' && <section className="two-column"><div className="panel"><div className="panel-heading"><div><h2>Your projects</h2><p>{projects.length} projects in this workspace</p></div></div>{projects.length ? <div className="project-list">{projects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">{p.name.slice(0,1).toUpperCase()}</div><div className="project-info"><b>{p.name}</b><span>{p.description || 'No description'} · Created {date(p.createdAtUtc)}</span></div><button className="button small secondary" onClick={() => setSelectedProject(p)}>Details</button></div>)}</div> : <Empty title="No projects yet" detail="Create a project to start sending events."/>}</div><div className="panel form-panel"><h2>Create a project</h2><p>Each project gets its own isolated ingestion key.</p><form onSubmit={createProject}><label>Project name<input required value={newProject.name} onChange={e => setNewProject({ ...newProject, name: e.target.value })} placeholder="e.g. Production app"/></label><label>Description <span className="optional">OPTIONAL</span><textarea rows={4} value={newProject.description} onChange={e => setNewProject({ ...newProject, description: e.target.value })} placeholder="What will this project track?"/></label><button className="button primary">＋ Create project</button></form></div></section>}
 
-        {page === 'API keys' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Project ingestion keys</h2><p>Secrets are stored as hashes and only shown when created or rotated.</p></div></div><div className="key-notice">◈ <span>Keys are displayed once. Store them in your application secret manager after rotation.</span></div><div className="project-list">{projects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌘</div><div className="project-info"><b>{p.name}</b><span>Credential stored as a hash · Full key hidden</span></div><span className="key-status"><i/> ACTIVE</span><button className="button small secondary" onClick={() => void rotateKey(p.id)}>Rotate key</button></div>)}{!projects.length && <Empty title="No project keys" detail="Create a project to generate an ingestion key."/>}</div></section>}
+        {page === 'API keys' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Project ingestion keys</h2><p>Secrets are stored as hashes and only shown when created or rotated.</p></div></div><div className="key-notice">◈ <span>Keys are displayed once. Store them in your application secret manager after rotation.</span></div><div className="project-list">{projects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌘</div><div className="project-info"><b>{p.name}</b><span>Credential stored as a hash · Full key hidden</span></div><span className="key-status"><i/> ACTIVE</span><button className="button small secondary" onClick={() => void rotateKey(p.id)}>Rotate key</button><button className="button small secondary" onClick={() => void revokeKey(p.id)}>Revoke</button></div>)}{!projects.length && <Empty title="No project keys" detail="Create a project to generate an ingestion key."/>}</div></section>}
 
         {page === 'Events' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Event stream</h2><p>Browse and inspect ingested events</p></div><div className="filter-row"><select value={projectFilter} onChange={e => setProjectFilter(e.target.value)}><option value="">All projects</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}><option value="">All statuses</option>{['Pending','Processed','Failed','Processing'].map(s => <option key={s}>{s}</option>)}</select></div></div><EventTable events={events} projects={projects} onSelect={setSelectedEvent}/></section>}
 
         {page === 'Dead letter queue' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Dead letter queue</h2><p>Failed events retained for review and safe replay</p></div><span className="count-pill">{deadLetters.length} entries</span></div><div className="key-notice warning">! Replay enqueues the original event again. Replaying the same DLQ entry more than once returns the same queue entry.</div>{deadLetters.length ? <div className="dlq-list">{deadLetters.map(item => <div className="dlq-row" key={item.id}><div className="dlq-badge">!</div><div className="dlq-info"><b>{item.fields.EventType || 'Unknown event'}</b><span>Event {item.fields.EventId} · {item.fields.AttemptCount || '?'} attempts · {item.id}</span><small>{item.fields.FailureReason || 'No failure reason recorded'}</small></div><button className="button small secondary" onClick={() => void replay(item.id)}>↻ Replay</button></div>)}</div> : <Empty title="Dead letter queue is clear" detail="Events that exhaust retries will appear here."/>}</section>}
 
-        {page === 'Settings' && <section className="two-column"><div className="panel form-panel"><h2>Management access</h2><p>The admin key protects project, event, dashboard, and dead-letter management APIs. It stays in this browser session only.</p><form onSubmit={e => { e.preventDefault(); saveAdminKey() }}><label>Admin API key<input type="password" autoComplete="current-password" value={adminDraft} onChange={e => setAdminDraft(e.target.value)} placeholder="Paste X-Admin-Key"/></label><div className="form-actions"><button className="button primary" type="submit">Connect</button>{adminKey && <button className="button secondary" type="button" onClick={() => { sessionStorage.removeItem('pulseops.adminKey'); setAdminKey(''); setAdminDraft('') }}>Disconnect</button>}</div></form></div><div className="panel form-panel"><h2>Quick event test</h2><p>Send a test event with a project ingestion key. This key is kept only in this session.</p><form onSubmit={ingest}><label>Project<select required value={ingestProjectId} onChange={e => { setIngestProjectId(e.target.value); setIngestKey(sessionStorage.getItem(`pulseops.ingestKey.${e.target.value}`) ?? '') }}><option value="">Select project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Project API key<input type="password" value={ingestKey} onChange={e => setIngestKey(e.target.value)} placeholder="X-API-Key"/></label><label>Event type<input required value={eventForm.eventType} onChange={e => setEventForm({ ...eventForm, eventType: e.target.value })} placeholder="order.created"/></label><label>JSON payload<textarea rows={5} value={eventForm.payload} onChange={e => setEventForm({ ...eventForm, payload: e.target.value })}/></label><button className="button primary" disabled={!adminKey || !ingestProjectId}>Send event →</button></form></div></section>}
+        {page === 'Settings' && <section className="two-column"><div className="panel form-panel"><h2>Quick event test</h2><p>Send a test event with a project ingestion key. This key is kept only in this session.</p><form onSubmit={ingest}><label>Project<select required value={ingestProjectId} onChange={e => { setIngestProjectId(e.target.value); setIngestKey(sessionStorage.getItem(`pulseops.ingestKey.${e.target.value}`) ?? '') }}><option value="">Select project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Project API key<input type="password" value={ingestKey} onChange={e => setIngestKey(e.target.value)} placeholder="X-API-Key"/></label><label>Event type<input required value={eventForm.eventType} onChange={e => setEventForm({ ...eventForm, eventType: e.target.value })} placeholder="order.created"/></label><label>JSON payload<textarea rows={5} value={eventForm.payload} onChange={e => setEventForm({ ...eventForm, payload: e.target.value })}/></label><button className="button primary" disabled={!ingestProjectId}>Send event →</button></form></div></section>}
       </div>
       <footer><span>PulseOps <b>v1.0</b></span><span>Distributed event processing · <a href={`${import.meta.env.VITE_API_BASE_URL || ''}/swagger`} target="_blank" rel="noreferrer">API docs ↗</a></span></footer>
     </main>

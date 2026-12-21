@@ -26,6 +26,28 @@ public class PostgresProjectRepository : IProjectRepository
         return await _context.Projects.ToListAsync();
     }
 
+    public Task<List<Project>> GetByOwnerAsync(Guid ownerId) => _context.Projects.AsNoTracking().Where(p => p.OwnerUserId == ownerId).ToListAsync();
+
+    public Task<bool> IsOwnedByAsync(Guid projectId, Guid ownerId) => _context.Projects.AnyAsync(p => p.Id == projectId && p.OwnerUserId == ownerId);
+
+    public async Task<bool> AssignOwnerAsync(Guid projectId, Guid ownerId)
+    {
+        var count = await _context.Projects.Where(p => p.Id == projectId && p.OwnerUserId == null).ExecuteUpdateAsync(u => u.SetProperty(p => p.OwnerUserId, ownerId));
+        return count == 1;
+    }
+
+    public async Task<bool> AssignOwnerWithAuditAsync(Guid projectId, Guid ownerId, string actor)
+    {
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        var count = await _context.Projects.Where(p => p.Id == projectId && p.OwnerUserId == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.OwnerUserId, ownerId));
+        if (count != 1) return false;
+        _context.ProjectOwnershipAudits.Add(new ProjectOwnershipAudit(projectId, ownerId, actor));
+        await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return true;
+    }
+
     public async Task<Project?> GetByIdAsync(Guid id)
     {
         return await _context.Projects

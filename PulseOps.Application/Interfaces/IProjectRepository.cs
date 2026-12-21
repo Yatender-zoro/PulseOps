@@ -11,4 +11,8 @@ public interface IProjectRepository
     Task<Project?> GetByIdAsync(Guid id);
     Task<Project?> GetByApiKeyHashAsync(string apiKeyHash);
     Task UpdateApiKeyHashAsync(Project project);
+    Task<List<Project>> GetByOwnerAsync(Guid ownerId);
+    Task<bool> IsOwnedByAsync(Guid projectId, Guid ownerId);
+    Task<bool> AssignOwnerAsync(Guid projectId, Guid ownerId);
+    Task<bool> AssignOwnerWithAuditAsync(Guid projectId, Guid ownerId, string actor);
 }

@@ -2,6 +2,9 @@ using Microsoft.AspNetCore.Mvc;
 using System.Globalization;
 using PulseOps.Infrastructure.Redis;
 using StackExchange.Redis;
+using Microsoft.AspNetCore.Authorization;
+using PulseOps.Application.Services;
+using System.Security.Claims;
 
 namespace PulseOps.Api.Controllers;
 
@@ -14,12 +17,15 @@ public sealed class DeadLetterController : ControllerBase
     private const string ReplayIndex = "pulseops:events:dead-letter:replay-index";
     private readonly IDatabase _database;
 
-    public DeadLetterController(RedisConnection redisConnection)
+    private readonly ProjectService _projects;
+    public DeadLetterController(RedisConnection redisConnection, ProjectService projects)
     {
         _database = redisConnection.Database;
+        _projects = projects;
     }
 
     [HttpGet]
+    [Authorize]
     public async Task<IActionResult> GetDeadLetters([FromQuery] int limit = 100)
     {
         if (limit is < 1 or > 500)
@@ -32,7 +38,9 @@ public sealed class DeadLetterController : ControllerBase
             count: limit,
             messageOrder: Order.Descending);
 
-        return Ok(entries.Select(entry => new
+        var ownerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var owned = await _projects.GetByOwnerAsync(ownerId);
+        return Ok(entries.Where(entry => entry.Values.Any(v => v.Name == "ProjectId" && Guid.TryParse(v.Value.ToString(), out var id) && owned.Any(p => p.Id == id))).Select(entry => new
         {
             id = entry.Id.ToString(),
             fields = entry.Values.ToDictionary(field => field.Name.ToString(), field => field.Value.ToString())
@@ -40,6 +48,7 @@ public sealed class DeadLetterController : ControllerBase
     }
 
     [HttpPost("{entryId}/replay")]
+    [Authorize]
     public async Task<IActionResult> Replay(string entryId)
     {
         var idParts = entryId.Split('-');
@@ -70,6 +79,7 @@ public sealed class DeadLetterController : ControllerBase
         {
             return BadRequest(new { message = "Dead-letter entry is missing required event fields." });
         }
+        if (!Guid.TryParse(projectId.ToString(), out var projectGuid) || !await _projects.IsOwnedByAsync(projectGuid, Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!))) return NotFound();
 
         const string replayScript = """
             local existing = redis.call('HGET', KEYS[2], ARGV[1])
